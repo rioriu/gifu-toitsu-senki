@@ -200,8 +200,14 @@ function clampVB() {
   vb.y = Math.min(MAP.h - vb.h * m, Math.max(-vb.h * (1 - m), vb.y));
 }
 const ptrs = new Map(); let moved = 0, downTarget = null, lastPinch = null;
+// 指を離した合図がブラウザから届かないと、離れたはずの指が残って「指一本でズーム」「町を選べない」になる。
+// そうならないよう、残った指の記録はこまめに捨てる
+const forgetPtrs = () => { ptrs.clear(); lastPinch = null; downTarget = null; };
 svg.addEventListener('pointerdown', e => {
-  svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  // ほかに指が触れていない最初の1本なら、前の記録は残りかすなので捨てる
+  if (e.isPrimary) forgetPtrs();
+  try { svg.setPointerCapture(e.pointerId); } catch (err) { /* 取れなくても動く */ }
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 1) { moved = 0; downTarget = e.target; } else lastPinch = null;
 });
 svg.addEventListener('pointermove', e => {
@@ -220,10 +226,16 @@ svg.addEventListener('pointermove', e => {
 const endPtr = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
-  if (ptrs.size === 0 && moved < 8 && downTarget && S) select(downTarget.dataset && downTarget.dataset.code);
+  // 町を選ぶのは、ふつうに指を離したときだけ（取り消されたときは選ばない）
+  if (e.type === 'pointerup' && ptrs.size === 0 && moved < 8 && downTarget && S) select(downTarget.dataset && downTarget.dataset.code);
   if (ptrs.size < 2) lastPinch = null;
 };
 svg.addEventListener('pointerup', endPtr); svg.addEventListener('pointercancel', endPtr);
+// 指の追いかけが外れたときも、離したものとして扱う（pointerup のあとにも来るが、そのときは何もしない）
+svg.addEventListener('lostpointercapture', endPtr);
+// アプリを切り替えて戻ったときも、残った指の記録を捨てる
+document.addEventListener('visibilitychange', forgetPtrs);
+window.addEventListener('blur', forgetPtrs);
 svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015)); }, { passive: false });
 let lastBox = null;
 new ResizeObserver(() => { const r = rect(); if (r.width < 10 || r.height < 10) return; vb = fitBox(lastBox || vb, 0); setVB(false); }).observe(svg);
