@@ -3,16 +3,16 @@
 // iPhone などは、画面に触れるまで音を出せないので、最初に触れたときに音の準備をする。
 // 音は聴き比べページで選んだもの：木琴・オルゴールの「やわらか」を中心に、よい結果と残り10秒は控えめな「落ち着き」。
 // わるい結果・被害・防いだ・決着は、やわらかな音色で個別に作った音。
-// 使い方: Sfx.play('up')  鳴らせる音は SOUNDS を参照。Sfx.set(true) でオン
+// 使い方: Sfx.play('up')  鳴らせる音は SOUNDS を参照。Sfx.set(true) でオン、Sfx.vol(0〜1) で音量
 (function (root) {
   'use strict';
-  let ctx = null, master = null, enabled = false;
+  let ctx = null, master = null, enabled = false, level = 0.6;
   function ac() {
     if (!ctx) {
       const C = root.AudioContext || root.webkitAudioContext;
       if (!C) return null;
       ctx = new C();
-      master = ctx.createGain(); master.gain.value = 0.6; master.connect(ctx.destination);
+      master = ctx.createGain(); master.gain.value = level; master.connect(ctx.destination);
     }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
@@ -115,5 +115,5 @@
   }
   // 画面に触れたときに、止まっている音の準備を動かす（iPhone は触れたときでないと音を出せない）
   for (const ev of ['pointerdown', 'touchend', 'keydown']) root.addEventListener(ev, () => { if (enabled) ac(); }, { capture: true, passive: true });
-  root.Sfx = { play, set(on) { enabled = !!on; if (enabled) ac(); }, get on() { return enabled; } };
+  root.Sfx = { play, set(on) { enabled = !!on; if (enabled) ac(); }, vol(v) { level = v; if (master) master.gain.value = v; }, get on() { return enabled; } };
 })(window);

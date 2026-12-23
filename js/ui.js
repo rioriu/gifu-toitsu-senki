@@ -801,7 +801,7 @@ function captureFx(c, f) {
 function render() { dressMonth(); renderStatus(); paintMap(); renderSheet(); sfxHint(); }
 // 効果音をオンにする案内。オフのあいだ、始めの3か月だけ出し、× で閉じたら二度と出さない（メニューからはいつでもオンにできる）
 function sfxHint() { $('sfxHint').hidden = !(window.Sfx && S && prefs.sound !== true && prefs.bgm !== true && prefs.soundHint !== false && S.turn < 3); }
-$('sfxOn').onclick = () => { prefs.sound = prefs.bgm = true; savePrefs(); if (window.Sfx) { Sfx.set(true); sfx('up'); } if (window.Bgm) Bgm.set(true); sfxHint(); toast('効果音とBGMをオンにしました。メニューで別々に切り替えられます'); };
+$('sfxOn').onclick = () => { prefs.sound = prefs.bgm = true; savePrefs(); if (window.Sfx) { Sfx.set(true); sfx('up'); } if (window.Bgm) Bgm.set(true); sfxHint(); toast('効果音とBGMをオンにしました。音量はメニューで変えられます'); };
 $('sfxX').onclick = () => { prefs.soundHint = false; savePrefs(); sfxHint(); toast('音はメニューからオンにできます'); };
 
 // 地図をタップするたびに詳細はたたむ。海や県の外をタップしたら選択も外す
@@ -988,6 +988,11 @@ function showChoice(onOk) {
 let replay = null, replayTimer = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY + '-prefs')) || { replay: true }; } catch (e) { return { replay: true }; } })();
 // 効果音は、メニューでオンにしたときだけ（最初はオフ）
+// 音量は5段階。効果音は4、BGMは効果音のじゃまにならないよう3から始める
+const VOLS = { sfx: { key: 'soundVol', def: 4, gain: [0.12, 0.24, 0.39, 0.6, 0.84] }, bgm: { key: 'bgmVol', def: 3, gain: [0.14, 0.28, 0.45, 0.7, 0.98] } };
+const volOf = k => { const v = prefs[VOLS[k].key]; return v >= 1 && v <= 5 ? Math.round(v) : VOLS[k].def; };
+function applyVol(k) { const o = k === 'sfx' ? window.Sfx : window.Bgm; if (o) o.vol(VOLS[k].gain[volOf(k) - 1]); }
+applyVol('sfx'); applyVol('bgm');
 if (window.Sfx) Sfx.set(prefs.sound === true);
 if (window.Bgm) Bgm.set(prefs.bgm === true);
 if (window.Fx) Fx.set(prefs.scenery !== false);
@@ -1395,11 +1400,15 @@ function showUpdates(back) {
     ${UPDATES.map((u, i) => `<section class="upd${i ? '' : ' latest'}"><small class="num">ver. ${verOf(u.build)}${u.date ? `・${u.date}` : ''}</small><b>${u.title}</b><ul>${u.items.map(t => `<li>${t}</li>`).join('')}</ul></section>`).join('')}`, 'title-panel');
   $('backBtn').onclick = back;
 }
+// 音量のボタン。鳴らす設定のときだけ、その下に出す
+const volRow = (k, name, on) => `<div class="volrow" id="${k}Vol" role="group" aria-label="${name}の音量" ${on ? '' : 'hidden'}><span>音量</span><div class="segs">${VOLS[k].gain.map((g, i) => `<button data-vol="${k}" data-v="${i + 1}" aria-label="音量${i + 1}" aria-pressed="${volOf(k) === i + 1}">${i + 1}</button>`).join('')}</div></div>`;
 function showMenu() {
   openOverlay(`<button class="iconbtn close" id="xBtn" aria-label="閉じる">✕</button><h3>メニュー</h3>
     <p class="sub">進み具合はこのブラウザに自動で保存されます。</p>
     <label class="toggle"><input type="checkbox" id="sfToggle" ${prefs.sound === true ? 'checked' : ''}>効果音を鳴らす</label>
+    ${volRow('sfx', '効果音', prefs.sound === true)}
     <label class="toggle"><input type="checkbox" id="bgToggle" ${prefs.bgm === true ? 'checked' : ''}>BGMを鳴らす（季節で曲が変わる）</label>
+    ${volRow('bgm', 'BGM', prefs.bgm === true)}
     <label class="toggle"><input type="checkbox" id="scToggle" ${prefs.scenery !== false ? 'checked' : ''}>地図に季節の演出を出す（桜・雪など）</label>
     <label class="toggle"><input type="checkbox" id="knToggle" ${kanaOn() ? 'checked' : ''}>市町村名にふりがなを付ける</label>
     <label class="toggle"><input type="checkbox" id="rpToggle" ${prefs.replay ? 'checked' : ''}>月を終えたあと、相手の動きを地図で見せる</label>
@@ -1414,10 +1423,16 @@ function showMenu() {
   $('guideBtn').onclick = showGuide;
   $('recBtn').onclick = () => showRecord(showMenu);
   if ($('updBtn')) $('updBtn').onclick = () => showUpdates(showMenu);
-  $('bgToggle').onchange = e => { prefs.bgm = e.target.checked; savePrefs(); if (window.Bgm) Bgm.set(prefs.bgm); sfxHint(); };
+  for (const b of document.querySelectorAll('[data-vol]')) b.onclick = () => {
+    const k = b.dataset.vol;
+    prefs[VOLS[k].key] = Number(b.dataset.v); savePrefs(); applyVol(k);
+    for (const x of document.querySelectorAll(`[data-vol="${k}"]`)) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    if (k === 'sfx') sfx('up');
+  };
+  $('bgToggle').onchange = e => { prefs.bgm = e.target.checked; savePrefs(); $('bgmVol').hidden = !prefs.bgm; if (window.Bgm) Bgm.set(prefs.bgm); sfxHint(); };
   $('scToggle').onchange = e => { prefs.scenery = e.target.checked; savePrefs(); if (window.Fx) Fx.set(prefs.scenery); dressMonth(); paintMap(); };
   if ($('overBtn')) $('overBtn').onclick = showOver;
-  $('sfToggle').onchange = e => { prefs.sound = e.target.checked; savePrefs(); if (window.Sfx) { Sfx.set(prefs.sound); sfx('up'); } sfxHint(); };
+  $('sfToggle').onchange = e => { prefs.sound = e.target.checked; savePrefs(); $('sfxVol').hidden = !prefs.sound; if (window.Sfx) { Sfx.set(prefs.sound); sfx('up'); } sfxHint(); };
   $('knToggle').onchange = e => { prefs.kana = e.target.checked; savePrefs(); updateLabels(); renderSheet(); };
   $('rpToggle').onchange = e => { prefs.replay = e.target.checked; savePrefs(); $('rpScope').hidden = !prefs.replay; };
   for (const b of document.querySelectorAll('[data-rp]')) b.onclick = () => {

@@ -27,7 +27,7 @@
       mel: ['0 . 0 2 3 . 2 .', '3 4 5 . 3 . . -', '5 . 5 4 5 . 7 .', '5 4 3 . 2 . . -', '0 . 0 2 3 . 5 .', '7 . 8 . 7 . 5 .', '4 . 3 . 2 . 3 .', '0 . . . 0 . 0 .'],
       bass: [0, 0, -1, -1, 0, -2, -1, 0] }
   };
-  let ctx = null, out = null, on = false, name = 'spring', timer = 0, step = 0, at = 0, level = 0.7, hid = false;
+  let ctx = null, out = null, on = false, name = 'spring', timer = 0, step = 0, at = 0, level = 0.45, hid = false;
   const freq = (t, d) => { const s = SCALES[t.scale], o = Math.floor(d / 5); return t.root * Math.pow(2, (s[d - o * 5] + 12 * o) / 12); };
   function ac() {
     if (!ctx) {
@@ -105,7 +105,8 @@
   if (root.document) root.document.addEventListener('visibilitychange', () => { hid = root.document.hidden; run(); });
   root.Bgm = {
     set(v) { on = !!v; run(); }, scene, get on() { return on; }, get playing() { return name; },
-    vol(v) { level = v; if (out && ctx) out.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
+    // 曲の替わり目に変えても、前の音量に戻らないように、先の予定は消してから合わせる
+    vol(v) { level = v; if (out && ctx) { const t = ctx.currentTime; out.gain.cancelScheduledValues(t); out.gain.setTargetAtTime(v, t, 0.05); } },
     // 確認用：n 番目の曲を c（OfflineAudioContext）に書き出す
     _render(c, n, steps) { const o = out, m = name; wire(c); name = n; const t = TUNES[n]; for (let i = 0; i < steps; i++) note(c, t, i, 0.05 + i * 30 / t.bpm); out = o; name = m; }, _tunes: TUNES
   };
