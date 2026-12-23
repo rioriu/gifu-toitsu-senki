@@ -563,6 +563,8 @@ function renderSheet() {
     ${gensHtml(x)}
     <p class="facts num">人口 ${x.pop.toFixed(1)}千人 · 高齢化率 ${Math.round(x.age[2] * 100)}％ · 収入 ${L.incomeOf(S, c, month).toFixed(1)}億円/月</p>${notes}`);
   for (const b of sh.querySelectorAll('.cmd')) b.onclick = () => runCmd(b.dataset.cmd);
+  for (const b of sh.querySelectorAll('[data-scale]')) b.onclick = () => { const y = sh.querySelector('.body').scrollTop; S.budget = Number(b.dataset.scale); save(); sfx('tap'); renderSheet(); sh.querySelector('.body').scrollTop = y; };
+  bindLure(sh);
 }
 // ほかの市町村へのコマンドの短い説明
 const CMD_SHORT = { pact: '協定を結ぶ', talk: '3か月後に住民投票' };
@@ -601,8 +603,6 @@ const CMD_ICONS = {
 };
 function cmdIcon(k) {
   return CMD_ICONS[k] ? `<svg class="ci" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${CMD_ICONS[k]}</svg>` : '';
-  for (const b of sh.querySelectorAll('[data-scale]')) b.onclick = () => { S.budget = Number(b.dataset.scale); save(); renderSheet(); };
-  bindLure(sh);
 }
 // ---------- 誘致合戦 ----------
 const facName = k => k === 0 ? 'あなたの陣営' : S.factions[k].name;
