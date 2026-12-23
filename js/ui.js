@@ -1387,6 +1387,15 @@ function showNews() {
 }
 // 版の番号（js/version.js）。反映されたかを一目で見分けるため、タイトルとメニューに出す
 const buildTag = () => `<span class="build num">ver. ${window.VERSION || window.BUILD || '?'}</span>`;
+// 更新情報（js/version.js の UPDATES）。まだ見ていない更新があるあいだは、タイトルのボタンに印を付ける
+const verOf = n => String(n).padStart(3, '0').split('').join('.');
+const newUpdate = () => !!(window.UPDATES && UPDATES[0] && (prefs.seenUpdate || 0) < UPDATES[0].build);
+function showUpdates(back) {
+  prefs.seenUpdate = UPDATES[0].build; savePrefs();
+  openOverlay(`<button class="btn" id="backBtn">← 戻る</button><h3 style="margin-top:16px">更新情報</h3>
+    ${UPDATES.map((u, i) => `<section class="upd${i ? '' : ' latest'}"><small class="num">ver. ${verOf(u.build)}${u.date ? `・${u.date}` : ''}</small><b>${u.title}</b><ul>${u.items.map(t => `<li>${t}</li>`).join('')}</ul></section>`).join('')}`, 'title-panel');
+  $('backBtn').onclick = back;
+}
 function showMenu() {
   openOverlay(`<button class="iconbtn close" id="xBtn" aria-label="閉じる">✕</button><h3>メニュー</h3>
     <p class="sub">進み具合はこのブラウザに自動で保存されます。</p>
@@ -1398,13 +1407,14 @@ function showMenu() {
     <div class="segs subopt" id="rpScope" role="group" aria-label="地図で見せる動き" ${prefs.replay ? '' : 'hidden'}>${[['all', '全部'], ['mine', '自陣に関わるものだけ']].map(([k, lb]) => `<button data-rp="${k}" aria-pressed="${(prefs.replayScope === 'mine' ? 'mine' : 'all') === k}">${lb}</button>`).join('')}</div>
     <label class="toggle"><input type="checkbox" id="ssToggle" ${prefs.season !== false ? 'checked' : ''}>季節の行事（高山祭・鵜飼など）を、月を終えたときに知らせる</label>
     <label class="toggle"><input type="checkbox" id="btToggle" ${prefs.battle !== false ? 'checked' : ''}>見込み${L.BATTLE_MIN}〜${L.BATTLE_MAX}％の住民投票を決戦で決める（外すと今までの計算で決まる）</label>
-    <div class="row"><button class="btn" id="guideBtn">ガイド（遊び方の説明）</button><button class="btn" id="recBtn">記録（${recordLine()}）</button></div>
+    <div class="row"><button class="btn" id="guideBtn">ガイド（遊び方の説明）</button><button class="btn" id="recBtn">記録（${recordLine()}）</button>${window.UPDATES ? '<button class="btn" id="updBtn">更新情報</button>' : ''}</div>
     ${S.over ? `<div class="row"><button class="btn main" id="overBtn">${S.over.win && S.over.region ? '圏域制覇の結果（続けて遊ぶ）' : '結果を見る'}</button></div>` : ''}
     <div class="row"><button class="btn danger" id="resetBtn">最初からやり直す</button></div><div id="confirmBox"></div>
     <p class="sub" style="margin-top:14px">${buildTag()}</p>`);
   $('xBtn').onclick = closeOverlay;
   $('guideBtn').onclick = showGuide;
   $('recBtn').onclick = () => showRecord(showMenu);
+  if ($('updBtn')) $('updBtn').onclick = () => showUpdates(showMenu);
   $('bgToggle').onchange = e => { prefs.bgm = e.target.checked; savePrefs(); if (window.Bgm) Bgm.set(prefs.bgm); sfxHint(); };
   $('scToggle').onchange = e => { prefs.scenery = e.target.checked; savePrefs(); if (window.Fx) Fx.set(prefs.scenery); dressMonth(); paintMap(); };
   if ($('overBtn')) $('overBtn').onclick = showOver;
@@ -1521,7 +1531,7 @@ function showGuide() {
 }
 
 // ---------- タイトル ----------
-const PICKS = [['やさしい', ['21201', '21213', '21219']], ['ふつう', ['21202', '21203', '21204']], ['むずかしい', ['21604', '21505', '21403']], ['超むずかしい', ['21507', '21504']]];
+const PICKS = [['やさしい', ['21201', '21213', '21219']], ['ふつう', ['21202', '21203', '21204']], ['むずかしい', ['21604', '21505', '21403']], ['超むずかしい', ['21507', '21501']]];
 // 開始時の財源と、最初の月（4月）の収支を試算する
 const PREVIEW = {};
 // 圏域制覇ではライバルの置き方が変わるので、遊び方ごとに試算する
@@ -1627,6 +1637,7 @@ function showTitle() {
     ${brokenSave && !canCont ? '<p class="note" style="color:var(--bad);margin:0 0 14px">前の保存データが壊れていて、読み込めませんでした。新しく始めると上書きされます（読めなかったデータは、このブラウザに控えとして残してあります）。</p>' : ''}
     ${canCont ? `<div class="row" style="margin:0 0 18px"><button class="btn main" id="contBtn">つづきから（${L.dateOf(saved.turn).label}・${saved.factions[0] ? NAMES[saved.factions[0].capital] : ''}・${saved.over ? saved.goal + '圏域を制覇済み' : saved.mode === 'region' ? saved.goal + '圏域制覇' : '県内統一'}）</button></div>` : ''}
     <button class="recbtn" id="recBtn"><b>記録</b><span class="num">${recordLine()}</span></button>
+    ${window.UPDATES ? `<button class="recbtn" id="updBtn"><b>更新情報${newUpdate() ? '<em class="newtag">NEW</em>' : ''}</b><span>${UPDATES[0].title}</span></button>` : ''}
     <div class="pick">${modeHtml()}<div><h4>首長になる市町村を選ぶ</h4><p class="sub" style="margin:0 0 10px">タップすると特産や最初の人材などの詳細が見られます。月収支は最初の月（4月）の収入から維持費と給与を引いた額で、季節や内政で変わります。</p><div class="segs" role="group" aria-label="市町村の並べ方">${tabs}</div></div>
     <div class="pick" id="pickList">${pickListHtml()}</div></div>
     <div class="h4" style="margin-top:22px">ガイド</div>${guideHtml()}
@@ -1644,6 +1655,7 @@ function showTitle() {
     $('pickList').innerHTML = pickListHtml(); bindPickList();
   };
   $('recBtn').onclick = () => { lastPick = null; showRecord(showTitle); };
+  if ($('updBtn')) $('updBtn').onclick = () => { lastPick = null; showUpdates(showTitle); };
   if ($('contBtn')) $('contBtn').onclick = () => { S = saved; afterLoad(); if (S.over) showOver(); };
 }
 function startNew(code) {
