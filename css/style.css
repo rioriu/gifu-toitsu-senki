@@ -593,7 +593,6 @@ select { font: inherit; padding: 10px; border-radius: 10px; border: 1px solid va
 #map #capture .ring { fill: none; stroke-width: 5; vector-effect: non-scaling-stroke; }
 /* 月が替わったときの札 */
 .monthcard { position: absolute; left: 50%; top: 38%; z-index: 1; transform: translate(-50%, -50%); display: grid; justify-items: center; line-height: 1.1; padding: 12px 30px 12px; background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 16px; border-top: 5px solid var(--me); box-shadow: 0 10px 30px rgb(0 0 0 / .22); pointer-events: none; animation: monthcard 1.65s ease-out both; }
-.monthcard small { font-size: 12px; letter-spacing: .3em; margin-right: -.3em; color: var(--ink-2); }
 .monthcard b { font-family: var(--font-display); font-weight: 400; font-size: 46px; }
 .monthcard b span { font-size: 22px; margin-left: 2px; }
 .monthcard em { font-style: normal; font-weight: 700; font-size: 13px; color: var(--good); margin-top: 4px; white-space: nowrap; }

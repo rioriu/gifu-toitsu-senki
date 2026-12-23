@@ -769,10 +769,9 @@ function dressMonth() {
   if (window.Bgm && !inBattle) Bgm.scene(seasonName(m));
 }
 // 月が替わったときに、月の名前を地図の上に一瞬出す
-const OLD_MONTH = ['睦月', '如月', '弥生', '卯月', '皐月', '水無月', '文月', '葉月', '長月', '神無月', '霜月', '師走'];
 function monthCard(income) {
   const d = L.dateOf(S.turn), el = $('monthCard');
-  el.innerHTML = `<small>${OLD_MONTH[d.month - 1]}</small><b>${d.month}<span>月</span></b><em class="num ${income < 0 ? 'down' : ''}">収支 ${income >= 0 ? '+' : '−'}${Math.abs(income)}億円</em>`;
+  el.innerHTML = `<b>${d.month}<span>月</span></b><em class="num ${income < 0 ? 'down' : ''}">収支 ${income >= 0 ? '+' : '−'}${Math.abs(income)}億円</em>`;
   el.hidden = true; el.getBoundingClientRect(); el.hidden = false;
   clearTimeout(monthCard.t); monthCard.t = setTimeout(() => { el.hidden = true; }, 1700);
 }
@@ -975,7 +974,7 @@ function showSiege(onOk) {
 function showChoice(onOk) {
   const v = L.choiceView(S, NAMES);
   if (!v) { (onOk || next)(); return; }
-  openOverlay(`<div id="choiceBox"><h3>${v.title}</h3><p class="sub">${v.lead}</p>
+  openOverlay(`${art(`img/event/choice-${v.id}.webp`, 'art-top art-band')}<div id="choiceBox"><h3>${v.title}</h3><p class="sub">${v.lead}</p>
     <div class="choices">${v.opts.map((o, i) => `<button class="btn choice" data-choice="${i}"><b>${o.label}</b><small>${o.note}</small></button>`).join('')}</div></div>`);
   for (const b of document.querySelectorAll('[data-choice]')) b.onclick = () => {
     const text = L.applyChoice(S, ADJ, NAMES, Number(b.dataset.choice));

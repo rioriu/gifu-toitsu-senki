@@ -1172,7 +1172,7 @@
   function choiceView(st, names) {
     const ch = st.choice; if (!ch) return null;
     const d = CHOICES[ch.id], n = names[ch.code];
-    return { code: ch.code, title: `${n}：${d.title}`, lead: d.lead(n), opts: d.opts.map(o => ({ label: o.label, note: choiceNote(st, o.fx) })) };
+    return { id: ch.id, code: ch.code, title: `${n}：${d.title}`, lead: d.lead(n), opts: d.opts.map(o => ({ label: o.label, note: choiceNote(st, o.fx) })) };
   }
   function applyChoice(st, adj, names, i) {
     const ch = st.choice; if (!ch) return '';
