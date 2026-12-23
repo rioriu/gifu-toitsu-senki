@@ -62,9 +62,17 @@ function ownerName(c) { const o = S.m[c].owner; return o < 0 ? '独立' : S.fact
 
 // ---------- 地図 ----------
 const NS = 'http://www.w3.org/2000/svg';
-const pathEls = {}, mapLabels = [];
+const pathEls = {}, mapLabels = [], flagEls = [];
 function buildMap() {
-  const g = $('munis'), lg = $('labels');
+  const g = $('munis'), lg = $('labels'), base = $('base');
+  // 県ぜんたいを少し浮かせて見せる台座（同じ形を下にずらして敷く）
+  for (const m of MAP.muni) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', m.d); base.appendChild(p); }
+  // 陣営の本拠地に立てる旗
+  for (let i = 0; i < 4; i++) {
+    const f = document.createElementNS(NS, 'g'); f.setAttribute('class', 'flag');
+    f.innerHTML = '<path class="pole" d="M0 0V-21"/><path class="cloth" d="M0-22L17-20L12.5-15.5L17-11L0-9Z"/><circle class="knob" cy="-21.5" r="1.7"/>';
+    $('flags').appendChild(f); flagEls.push(f);
+  }
   for (const m of MAP.muni) {
     const p = document.createElementNS(NS, 'path');
     p.setAttribute('d', m.d); p.setAttribute('class', 'mu'); p.dataset.code = m.code;
@@ -112,7 +120,7 @@ function animateTo(t) {
   if (anim) cancelAnimationFrame(anim);
   const from = { ...vb }, t0 = performance.now(), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280;
   const step = now => {
-    const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - Math.pow(1 - k, 3);
+    const k = dur ? Math.max(0, Math.min(1, (now - t0) / dur)) : 1, e = 1 - Math.pow(1 - k, 3);
     for (const key of ['x', 'y', 'w', 'h']) vb[key] = from[key] + (t[key] - from[key]) * e;
     setVB(); if (k < 1) anim = requestAnimationFrame(step);
   };
@@ -172,6 +180,13 @@ function updateLabels() {
   const fs = 12 / ppu, kfs = fs * 0.6, kana = kanaOn(), placed = [];
   const isCap = c => S && S.factions.some(f => f.alive && f.capital === c);
   const order = [...mapLabels].sort((a, b) => Number(b.primary) - Number(a.primary) || (b.code === sel) - (a.code === sel) || isCap(b.code) - isCap(a.code) || b.label.area - a.label.area);
+  // 旗は本拠地の名前の上に、いつも同じ大きさで立てる
+  flagEls.forEach((el, i) => {
+    const f = S && S.factions[i], c = f && f.alive ? f.capital : null; el.style.display = c ? '' : 'none';
+    if (!c) return;
+    const m = BYCODE[c], u = 1 / ppu; el.setAttribute('transform', `translate(${m.lx} ${(m.ly - fs * (kana ? 1.35 : 0.75)).toFixed(2)}) scale(${u.toFixed(3)})`);
+    el.style.color = colorVar(i);
+  });
   for (const entry of order) {
     const { code: c, label: m, primary, text: t, kana: k } = entry;
     const kw = kana ? k.textContent.length * kfs * 1.02 : 0, w = Math.max(m.name.length * fs * 1.05, kw) + fs * 0.4, h = fs * 1.3;
@@ -384,7 +399,7 @@ function growBar(el, from, to, txt, down, still) {
     if (from < at && to >= at) { mk.classList.remove('on'); setTimeout(() => mk.classList.add('on', 'hit'), dur * Math.min(1, (at - from) / (to - from))); }
   }
   const a = Math.round(from), b = Math.round(to), t0 = performance.now();
-  const step = now => { const k = Math.min(1, (now - t0) / dur); num.textContent = Math.round(a + (b - a) * (1 - Math.pow(1 - k, 3))); if (k < 1 && num.isConnected) requestAnimationFrame(step); };
+  const step = now => { const k = Math.max(0, Math.min(1, (now - t0) / dur)); num.textContent = Math.round(a + (b - a) * (1 - Math.pow(1 - k, 3))); if (k < 1 && num.isConnected) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 // 市町村の名前の少し上に、上がった数値を浮かべる
@@ -439,9 +454,10 @@ function renderSheet() {
       + (open.length ? `<p class="note">${open.map(c => NAMES[c]).join('・')}で首長選挙が近づいています。候補を立てて当選すれば、自陣営に移ります</p>` : '');
     sheetFrame(`${TI.icon(me.capital)}<h2>${rb(me.capital)}陣営</h2><span class="tag">${L.owned(S, 0).length}市町村</span>${goalTag()}${siegeTag}${fcTag}${lureTag}${pjTag}${advTag}`,
       first ? '<b>隣の市町村をタップ</b>して、交流事業で関係度を上げましょう' : '',
-      siegeNote + todoHtml() + policyHtml(),
+      siegeNote + todoHtml() + (first ? '' : bondHint()) + policyHtml(),
       townsHtml() + `<p class="facts num">人口 ${L.totalPop(S, 0).toFixed(1)}千人 · 平均満足度 ${Math.round(L.avgSat(S, 0))} · 収入 ${L.factionIncome(S, 0, L.dateOf(S.turn).month)}億円/月 · 維持費 ${L.upkeep(S, 0)}億円 · 魅力 ${Math.round(L.appeal(S, 0))} · 協議 同時${L.talksMax(S, 0)}件まで</p>` + fcNote + lureHtml() + electNote + tips + advNote);
     for (const b of sh.querySelectorAll('[data-open-staff]')) b.onclick = () => showStaff('adv');
+    for (const b of sh.querySelectorAll('[data-open-fac]')) b.onclick = () => showFactions();
     for (const b of sh.querySelectorAll('[data-todo]')) b.onclick = () => goTodo(b.dataset.todo, b.dataset.cmd);
     for (const b of sh.querySelectorAll('[data-go]')) b.onclick = () => { sel = null; select(b.dataset.go); };
     // 方針を選んでも、シートのスクロール位置はそのままにする（描き直すと一番上に戻るため）
@@ -643,7 +659,8 @@ function todoHtml() {
 }
 // 圏域ごとの方針。自陣営の市町村がある圏域だけ出す。選ぶと、月末にその内政を自動で行う（行動力は使わない）
 function policyHtml() {
-  const regs = L.REGIONS.filter(r => L.owned(S, 0).some(c => L.INFO[c][0] === r));
+  // 自陣営の市町村が足りなくて動かない圏域は、方針を選んであるときだけ出す（始めたばかりのときに説明で埋まらないように）
+  const regs = L.REGIONS.filter(r => L.policyReady(S, r) || (S.policy || {})[r]);
   if (!regs.length) return '';
   const opts = [['', 'なし'], ...Object.entries(L.POLICIES).map(([k, p]) => [k, p.label])];
   const rows = regs.map(r => {
@@ -651,7 +668,7 @@ function policyHtml() {
     const plan = cur && !L.policyReady(S, r) ? `${r}圏域に自陣営の市町村が${Math.min(L.POLICY_MIN, L.regionCodes(r).length)}つ以上になると動きます` : cur && towns.length ? `今月末：${towns.map(c => `${NAMES[c]}で${L.CMDS[L.policyCmd(S, L.POLICIES[cur], c)].label}`).join('・')}（${towns.reduce((a, c) => a + L.cmdCost(S, L.policyCmd(S, L.POLICIES[cur], c), c, 1, 0), 0)}億円）` : cur ? '今月末：対象の市町村はありません' : '';
     return `<div class="pol"><span class="pol-r">${r}</span><div class="segs" role="group" aria-label="${r}圏域の方針">${opts.map(([k, lb]) => `<button data-region="${r}" data-pol="${k}" aria-pressed="${cur === k}">${lb}</button>`).join('')}</div>${plan ? `<small>${plan}</small>` : ''}</div>`;
   }).join('');
-  return `<div class="policy"><div class="h5">圏域の方針</div><p class="note">選んだ内政を、月末にその圏域の値の低い市町村から${L.POLICY_TOWNS}つまで、標準の規模で自動で行います。行動力は使いません。圏域に自陣営の市町村が${L.POLICY_MIN}つ以上あるときに動き、財源が${L.POLICY_RESERVE}億円を切ると止まります</p>${rows}</div>`;
+  return `<div class="policy"><div class="h5">圏域の方針</div><p class="note">選んだ内政を、月末に値の低い市町村${L.POLICY_TOWNS}つまで自動で行います（行動力は使いません。財源${L.POLICY_RESERVE}億円を切ると止まります）</p>${rows}</div>`;
 }
 // 自陣営と隣の市町村の一覧。地図では押しにくい小さな町（北方町・岐南町など）もここから選べる
 function townsHtml() {
@@ -743,11 +760,50 @@ function ensureVisible(c) {
   if (cx < vb.x || cx > vb.x + vb.w) dx = cx - (vb.x + vb.w / 2);
   if (dx || dy) animateTo({ x: vb.x + dx, y: vb.y + dy, w: vb.w, h: vb.h });
 }
-function render() { renderStatus(); paintMap(); renderSheet(); sfxHint(); }
-// 効果音をオンにする案内。オフのあいだだけ出し、× で閉じたら二度と出さない（メニューからはいつでもオンにできる）
-function sfxHint() { $('sfxHint').hidden = !(window.Sfx && S && prefs.sound !== true && prefs.soundHint !== false); }
-$('sfxOn').onclick = () => { prefs.sound = true; savePrefs(); if (window.Sfx) { Sfx.set(true); sfx('up'); } sfxHint(); toast('効果音をオンにしました。メニューで切り替えられます'); };
-$('sfxX').onclick = () => { prefs.soundHint = false; savePrefs(); sfxHint(); toast('効果音はメニューからオンにできます'); };
+// 季節の色（地図の地の色）と、舞うもの・曲をその月に合わせる
+const seasonName = m => m >= 3 && m <= 5 ? 'spring' : m >= 6 && m <= 8 ? 'summer' : m >= 9 && m <= 11 ? 'autumn' : 'winter';
+function dressMonth() {
+  const m = S ? L.dateOf(S.turn).month : 4;
+  document.documentElement.dataset.season = prefs.scenery === false ? '' : seasonName(m);
+  if (window.Fx) Fx.month(m);
+  if (window.Bgm && !inBattle) Bgm.scene(seasonName(m));
+}
+// 月が替わったときに、月の名前を地図の上に一瞬出す
+const OLD_MONTH = ['睦月', '如月', '弥生', '卯月', '皐月', '水無月', '文月', '葉月', '長月', '神無月', '霜月', '師走'];
+function monthCard(income) {
+  const d = L.dateOf(S.turn), el = $('monthCard');
+  el.innerHTML = `<small>${OLD_MONTH[d.month - 1]}</small><b>${d.month}<span>月</span></b><em class="num ${income < 0 ? 'down' : ''}">収支 ${income >= 0 ? '+' : '−'}${Math.abs(income)}億円</em>`;
+  el.hidden = true; el.getBoundingClientRect(); el.hidden = false;
+  clearTimeout(monthCard.t); monthCard.t = setTimeout(() => { el.hidden = true; }, 1700);
+}
+// 実績の札は、相手の動きの再生や開票の前に出すと結果が分かってしまうので、それが終わってから出す
+function achLater(names) {
+  const t = setInterval(() => { if (replay || waiting || inBattle || (!$('overlay').hidden && queue.length)) return; clearInterval(t); setTimeout(() => showAch(names), 700); }, 400);
+}
+// 市町村が加わる・奪われる瞬間：名前の位置から新しい持ち主の色が広がり、輪が走る
+let capId = 0;
+function captureFx(c, f) {
+  const m = BYCODE[c], g = $('capture'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (f === 0) mapPop(c, '加わった！', false, 0);
+  if (still) return;
+  const b = pathEls[c].getBBox(), max = Math.hypot(b.width, b.height), id = 'cap' + (++capId), col = colorVar(f);
+  const el = document.createElementNS(NS, 'g');
+  el.innerHTML = `<clipPath id="${id}"><circle cx="${m.lx}" cy="${m.ly}" r="0"/></clipPath><path d="${m.d}" fill-rule="evenodd" clip-path="url(#${id})"/><circle class="ring" cx="${m.lx}" cy="${m.ly}" r="0"/>`;
+  const [cl, path, ring] = [el.querySelector('clipPath circle'), el.querySelector('path'), el.querySelector('.ring')];
+  path.style.fill = col; ring.style.stroke = col; g.appendChild(el);
+  const t0 = performance.now(), dur = 950;
+  const step = now => {
+    const k = Math.max(0, Math.min(1, (now - t0) / dur)), e = 1 - Math.pow(1 - k, 3);
+    cl.setAttribute('r', max * Math.min(1, e * 1.15)); ring.setAttribute('r', max * 0.95 * e); ring.style.opacity = 1 - k; path.style.opacity = k < 0.6 ? 0.95 : 0.95 * (1 - (k - 0.6) / 0.4);
+    if (k < 1) requestAnimationFrame(step); else el.remove();
+  };
+  requestAnimationFrame(step);
+}
+function render() { dressMonth(); renderStatus(); paintMap(); renderSheet(); sfxHint(); }
+// 効果音をオンにする案内。オフのあいだ、始めの3か月だけ出し、× で閉じたら二度と出さない（メニューからはいつでもオンにできる）
+function sfxHint() { $('sfxHint').hidden = !(window.Sfx && S && prefs.sound !== true && prefs.bgm !== true && prefs.soundHint !== false && S.turn < 3); }
+$('sfxOn').onclick = () => { prefs.sound = prefs.bgm = true; savePrefs(); if (window.Sfx) { Sfx.set(true); sfx('up'); } if (window.Bgm) Bgm.set(true); sfxHint(); toast('効果音とBGMをオンにしました。メニューで別々に切り替えられます'); };
+$('sfxX').onclick = () => { prefs.soundHint = false; savePrefs(); sfxHint(); toast('音はメニューからオンにできます'); };
 
 // 地図をタップするたびに詳細はたたむ。海や県の外をタップしたら選択も外す
 function select(c) { sel = c && sel !== c ? c : null; detailOpen = false; if (sel) sfx('tap'); paintMap(); renderSheet(); if (sel) { const c = sel; requestAnimationFrame(() => { if (sel === c) ensureVisible(c); }); } }
@@ -803,7 +859,7 @@ let lastEnd = 0;
 function endMonth() {
   if (!S || S.over) return;
   if (!$('overlay').hidden) return;
-  if (replay || inBattle) return;
+  if (replay || inBattle || waiting) return;
   if (Date.now() - lastEnd < 800) return;
   lastEnd = Date.now();
   // 見込み30〜70％の住民投票は、月を終える前に決戦で決める
@@ -813,8 +869,10 @@ function endMonth() {
 }
 function runBattles(list) {
   const c = list.shift();
-  if (!c) { inBattle = false; finishMonth(); return; }
+  if (!c) { inBattle = false; if (window.Fx) Fx.pause(false); finishMonth(); return; }
   inBattle = true;
+  if (window.Bgm) Bgm.scene('battle');
+  if (window.Fx) Fx.pause(true);
   Battle.start(battleOpts(c), r => { if (r) { L.setBattle(S, c, r); save(); } else autoBattles.push(c); runBattles(list); });
 }
 // 決戦に渡すもの：市町村の形、いまの見込み、自陣営のある向き、技になる人材と偉人
@@ -852,8 +910,11 @@ function finishMonth() {
   detailOpen = false; sfx('month');
   const before = {}; for (const c in S.m) before[c] = S.m[c].owner;
   const res = L.endTurn(S, ADJ, NAMES);
+  const ach = checkRecord(res);
   const d = L.dateOf(S.turn);
   save();
+  dressMonth(); monthCard(res.income || 0);
+  if (ach.length) achLater(ach);
   const summary = [`${d.label}　収支 ${res.income >= 0 ? '+' : ''}${res.income}億円`, ...res.news].join('　');
   // おまかせにした決戦の開票結果は、決戦の画面を閉じたすぐあとに見せる。相手の動きや行事のあとに回さない
   const auto = autoBattles; autoBattles = [];
@@ -864,7 +925,7 @@ function finishMonth() {
   // 季節の行事があれば、先に挿絵つきで知らせる（月初の出来事のため）
   const fest = prefs.season !== false && seasonOf(S.turn);
   const go = () => {
-    if (fest) { renderStatus(); showSeason(fest, () => { closeOverlay(); afterMonth(res, before, summary); }); }
+    if (fest) { renderStatus(); soon(() => showSeason(fest, () => { closeOverlay(); afterMonth(res, before, summary); })); }
     else afterMonth(res, before, summary);
   };
   if (shows.length) { render(); queue = [...shows, go]; next(); }
@@ -873,13 +934,18 @@ function finishMonth() {
 // 月の終わりに見せる知らせ（包囲網の結成と、選択肢のある出来事）。いつもの開票結果などのあとに出す
 function monthEndQ(res) {
   const q = [];
+  for (const b of res.bonds.filter(b => b.f === 0)) q.push(() => showBond(b.r, next));
+  for (const f of res.fallen) if (!res.joins.some(j => j.g === f)) q.push(() => showFallen(f, next));
+  for (const f of res.met) if (S.factions[f].alive) q.push(() => showMet(f, next));
   if (res.siege) q.push(() => showSiege(next));
   if (S.choice) q.push(() => showChoice(next));
+  if (res.year) q.push(() => showYear(res.year, next));
   return q;
 }
 function afterMonth(res, before, summary) {
   let steps = mergeSteps(res.steps);
   if (prefs.replayScope === 'mine') steps = steps.filter(s => stepMine(s, before));
+  const moved0 = { ...before };
   // 見せない動き（設定で外したものや、先に見せたおまかせの開票）で持ち主が変わった市町村は、はじめから今の色で塗る
   const shown = new Set(steps.flatMap(s => s.kind === 'join' ? s.towns : [s.code]));
   for (const c in before) if (!shown.has(c)) before[c] = S.m[c].owner;
@@ -888,12 +954,13 @@ function afterMonth(res, before, summary) {
     startReplay(steps, before, () => { toast(summary); queue = S.over ? [() => showOver()] : monthEndQ(res); next(); });
   } else {
     render(); toast(summary);
+    for (const c in moved0) if (moved0[c] !== S.m[c].owner && S.m[c].owner >= 0) captureFx(c, S.m[c].owner);
     // 決戦で決めた住民投票は、決戦の開票で見せたので出さない
     monthSfx(res);
     queue = [...res.votes.filter(v => !v.battle).map(v => () => showVote(v, next)), ...res.elects.filter(v => !v.battle).map(v => () => showElect(v, next)), ...res.lures.map(s => () => showLure(s, next)), ...res.joins.map(s => () => showJoin(s, next))];
     if (S.over) queue.push(() => showOver());
     else queue.push(...monthEndQ(res));
-    next();
+    if (queue.length) soon(next);
   }
 }
 function showSiege(onOk) {
@@ -923,6 +990,8 @@ let replay = null, replayTimer = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY + '-prefs')) || { replay: true }; } catch (e) { return { replay: true }; } })();
 // 効果音は、メニューでオンにしたときだけ（最初はオフ）
 if (window.Sfx) Sfx.set(prefs.sound === true);
+if (window.Bgm) Bgm.set(prefs.bgm === true);
+if (window.Fx) Fx.set(prefs.scenery !== false);
 function savePrefs() { try { localStorage.setItem(SAVE_KEY + '-prefs', JSON.stringify(prefs)); } catch (e) {} }
 function mergeSteps(steps) {
   const out = [];
@@ -967,7 +1036,7 @@ function stepCaption(s) {
   let what = s.text.replace(fac.name + 'が', '');
   if (s.times > 1) what = what.replace(/（/, `（${s.times}回・`);
   if (s.mine) what = 'あなたの' + what;
-  return { who: fac.name, what, color: colorVar(s.f), warn: (s.mine && (s.cmd === 'talk' || s.cmd === 'visit')) || s.vsMe };
+  return { who: fac.boss ? `${fac.name}・${fac.boss}` : fac.name, what, color: colorVar(s.f), warn: (s.mine && (s.cmd === 'talk' || s.cmd === 'visit')) || s.vsMe };
 }
 function startReplay(steps, before, done) {
   replay = { steps, i: 0, owners: before, done, home: { ...vb }, focus: null };
@@ -994,8 +1063,8 @@ function playStep() {
   const pg = $('pulse'); pg.textContent = '';
   const p = document.createElementNS(NS, 'path'); p.setAttribute('d', BYCODE[s.code].d); p.setAttribute('class', 'pulse');
   p.style.fill = cap.color; p.style.stroke = cap.color; pg.appendChild(p);
-  if ((s.kind === 'vote' || s.kind === 'elect') && s.pass) setTimeout(() => { if (replay) { replay.owners[s.code] = s.f; paintMap(); } }, 500);
-  if (s.kind === 'join') setTimeout(() => { if (replay) { for (const c of s.towns) replay.owners[c] = s.f; paintMap(); } }, 500);
+  if ((s.kind === 'vote' || s.kind === 'elect') && s.pass) setTimeout(() => { if (replay) { replay.owners[s.code] = s.f; paintMap(); captureFx(s.code, s.f); } }, 500);
+  if (s.kind === 'join') setTimeout(() => { if (replay) { for (const c of s.towns) { replay.owners[c] = s.f; captureFx(c, s.f); } paintMap(); } }, 500);
   paintMap();
   const mineVote = s.kind === 'vote' && !s.battle && (s.f === 0 || s.prev === 0 || (s.contest && s.contest.loser === 0));
   const mineElect = s.kind === 'elect' && !s.battle && (s.ch === 0 || s.prev === 0);
@@ -1020,6 +1089,12 @@ function endReplay() {
 }
 $('replay').addEventListener('click', e => { if (e.target.id === 'rpSkip') return; advance(); });
 $('rpSkip').onclick = () => { if (replay) { if (!$('overlay').hidden) return; endReplay(); } };
+// 月の名前の札や、市町村が加わる動きを見せてから、次の画面を重ねる。待っているあいだは月を進められない
+let waiting = null;
+function soon(fn) {
+  clearTimeout(waiting);
+  waiting = setTimeout(() => { waiting = null; fn(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1250);
+}
 function next() { closeOverlay(); const f = queue.shift(); if (f) f(); }
 
 // ---------- イラスト ----------
@@ -1044,10 +1119,11 @@ function eventArt(list) { const ev = EVENTS.find(x => list.some(e => x.re.test(e
 
 function openOverlay(html, cls) {
   const p = $('panel'); p.className = 'panel' + (cls ? ' ' + cls : ''); p.innerHTML = html; $('overlay').hidden = false;
+  if (window.Fx) Fx.pause(true);
   p.scrollTop = 0;
   if (!cls) { const first = p.querySelector('#okBtn, #againBtn, #xBtn'); if (first) first.focus({ preventScroll: true }); }
 }
-function closeOverlay() { $('overlay').hidden = true; }
+function closeOverlay() { $('overlay').hidden = true; for (const el of document.querySelectorAll('.confetti')) el.remove(); if (window.Fx && !inBattle) Fx.pause(false); }
 
 // その月の季節の行事（ログから拾う）
 function seasonOf(t) {
@@ -1066,6 +1142,13 @@ function showSeason(s, onOk) {
     <p style="font-size:15px;margin:6px 0 4px">${s.text}</p><p class="sub">${own}</p>
     <div class="row"><button class="btn main" id="okBtn">次へ</button></div>`);
   $('okBtn').onclick = onOk || next;
+}
+// 住民投票でぶつかった相手の首長のひとこと（独立の市町村だけの投票では出さない）
+function voteBoss(v) {
+  const f = v.f > 0 ? v.f : v.contest && v.contest.loser > 0 ? v.contest.loser : v.prev > 0 ? v.prev : 0;
+  if (!f || !S.factions[f].boss) return '';
+  const mineGood = v.f === 0 ? v.pass : !v.pass;
+  return bossCard(f, mineGood ? 'lose' : 'win');
 }
 function showVote(v, onOk) {
   const mineWin = v.f === 0, total = v.yes + v.no, yp = total ? v.yes / total * 100 : 50;
@@ -1088,6 +1171,7 @@ function showVote(v, onOk) {
       <div class="stamp ${v.pass ? 'pass' : ''}">${v.pass ? '可決' : '否決'}</div>
     </div>
     <p style="margin:14px 0 0;font-weight:700;color:${good ? 'var(--good)' : 'var(--bad)'}">${lead}</p>
+    ${voteBoss(v)}
     <div class="row"><button class="btn main" id="okBtn">次へ</button></div>`);
   stampSfx(good);
   $('okBtn').onclick = onOk || next;
@@ -1118,6 +1202,7 @@ function showElect(v, onOk) {
       <div class="stamp ${won ? 'pass' : ''}">${won ? (mineCh ? '当選' : '再選') : '落選'}</div>
     </div>
     <p style="margin:14px 0 0;font-weight:700;color:${won ? 'var(--good)' : 'var(--bad)'}">${lead}</p>
+    ${S.factions[other].boss ? bossCard(other, won ? 'lose' : 'win') : ''}
     <div class="row"><button class="btn main" id="okBtn">次へ</button></div>`);
   stampSfx(won);
   $('okBtn').onclick = onOk || next;
@@ -1128,9 +1213,13 @@ function showOver() {
   const goOn = o.win && !!o.region;
   sfx(o.win ? 'pass' : 'fail');
   openOverlay(`${art(`img/end/${!o.win ? 'term' : o.region ? 'region' : 'unify'}.webp`, 'art-top art-end')}<h3>${title}</h3><p class="sub">${L.dateOf(S.turn).label}</p>
-    <p style="font-size:15px">${o.text}</p><p class="sub">最終的な支配：${n}/42市町村、人口${L.totalPop(S, 0).toFixed(1)}千人</p>
+    <p style="font-size:15px">${o.text}</p>${evalHtml()}<p class="sub">最終的な支配：${n}/42市町村、人口${L.totalPop(S, 0).toFixed(1)}千人</p>
+    <div class="h4">歩み</div>${journeyHtml()}
+    <details class="advmore"><summary>年表を見る</summary>${chronHtml()}</details>
     ${goOn ? '<p class="sub">このまま続けて、県内42市町村の統一を目指すこともできます。</p>' : ''}
     <div class="row">${goOn ? '<button class="btn main" id="goOnBtn">県内統一を目指して続ける</button>' : ''}<button class="btn${goOn ? '' : ' main'}" id="againBtn">新しく始める</button><button class="btn" id="viewBtn">地図を見る</button></div>`);
+  bindJourney(true);
+  if (o.win) confetti();
   if (goOn) $('goOnBtn').onclick = () => { L.continueToUnify(S); save(); closeOverlay(); render(); toast('県内42市町村の統一を目指します'); };
   $('againBtn').onclick = () => { clearSave(); showTitle(); };
   $('viewBtn').onclick = closeOverlay;
@@ -1270,17 +1359,19 @@ function showStaff(focus) {
 function showFactions() {
   const month = L.dateOf(S.turn).month;
   const rows = S.factions.map(f => `<div class="fac${f.alive ? '' : ' dead'}"><i class="dot" style="background:${colorVar(f.id)}"></i>
-    <div class="nm">${f.name}${f.alive ? '' : '（消滅）'}</div>
+    <div class="nm">${f.name}${f.alive ? '' : '（消滅）'}${f.boss ? `<small>${f.boss}・${L.temperOf(f).label}</small>` : ''}</div>
     <div class="facts"><span>本拠 <b>${NAMES[f.capital]}</b></span><span>市町村 <b class="num">${L.owned(S, f.id).length}</b></span>
     <span>人口 <b class="num">${L.totalPop(S, f.id).toFixed(0)}千人</b></span><span>財源 <b class="num">${f.money}億円</b></span>
-    <span>平均満足度 <b class="num">${Math.round(L.avgSat(S, f.id)) || 0}</b></span><span>魅力 <b class="num">${Math.round(L.appeal(S, f.id)) || 0}</b></span><span>月収入 <b class="num">${L.factionIncome(S, f.id, month)}億円</b></span>${L.advOf(S, f.id).length ? `<span>助言 <b>${L.advOf(S, f.id).map(a => L.ADV_BY_ID[a.id].name).join('・')}</b></span>` : ''}</div></div>`).join('');
+    <span>平均満足度 <b class="num">${Math.round(L.avgSat(S, f.id)) || 0}</b></span><span>魅力 <b class="num">${Math.round(L.appeal(S, f.id)) || 0}</b></span><span>月収入 <b class="num">${L.factionIncome(S, f.id, month)}億円</b></span>${L.advOf(S, f.id).length ? `<span>助言 <b>${L.advOf(S, f.id).map(a => L.ADV_BY_ID[a.id].name).join('・')}</b></span>` : ''}</div>${f.boss && f.alive ? `<p class="tmp">${L.temperOf(f).note}</p>` : ''}</div>`).join('');
   const talks = Object.keys(S.m).filter(c => S.m[c].talk && S.m[c].talk.f === 0).map(c => `${NAMES[c]}（あと${S.m[c].talk.left}か月）`);
-  const regions = L.REGIONS.map(r => { const cs = L.regionCodes(r), t = `${r} ${cs.filter(c => S.m[c].owner === 0).length}/${cs.length}`; return S.mode === 'region' && S.goal === r ? `<b>${t}（目標）</b>` : t; }).join('　');
   openOverlay(`<button class="iconbtn close" id="xBtn" aria-label="閉じる">✕</button><h3>陣営</h3>
-    <p class="sub">圏域ごとの支配：${regions}</p><div class="factions">${rows}</div>
+    <p class="sub">圏域の市町村をすべて持つと、陣営ぜんたいに効く「圏域の絆」が付きます。</p>${regionRows()}
+    <div class="row"><button class="btn" id="jrBtn">これまでの歩み（グラフと地図の早送り）</button></div>
+    <div class="h4">陣営くらべ</div><div class="factions">${rows}</div>
     ${S.lure ? `<div class="h4">誘致合戦</div>${lureHtml()}` : ''}
     <p class="sub" style="margin-top:14px">進行中の合併協議：${talks.length ? talks.join('、') : 'なし'}（同時に${L.talksMax(S, 0)}件まで。陣営の魅力${L.APPEAL_TALKS.join('・')}でそれぞれ1件増える）</p>`);
   $('xBtn').onclick = closeOverlay;
+  $('jrBtn').onclick = showJourney;
   bindLure($('panel'));
 }
 function showNews() {
@@ -1300,17 +1391,22 @@ function showMenu() {
   openOverlay(`<button class="iconbtn close" id="xBtn" aria-label="閉じる">✕</button><h3>メニュー</h3>
     <p class="sub">進み具合はこのブラウザに自動で保存されます。</p>
     <label class="toggle"><input type="checkbox" id="sfToggle" ${prefs.sound === true ? 'checked' : ''}>効果音を鳴らす</label>
+    <label class="toggle"><input type="checkbox" id="bgToggle" ${prefs.bgm === true ? 'checked' : ''}>BGMを鳴らす（季節で曲が変わる）</label>
+    <label class="toggle"><input type="checkbox" id="scToggle" ${prefs.scenery !== false ? 'checked' : ''}>地図に季節の演出を出す（桜・雪など）</label>
     <label class="toggle"><input type="checkbox" id="knToggle" ${kanaOn() ? 'checked' : ''}>市町村名にふりがなを付ける</label>
     <label class="toggle"><input type="checkbox" id="rpToggle" ${prefs.replay ? 'checked' : ''}>月を終えたあと、相手の動きを地図で見せる</label>
     <div class="segs subopt" id="rpScope" role="group" aria-label="地図で見せる動き" ${prefs.replay ? '' : 'hidden'}>${[['all', '全部'], ['mine', '自陣に関わるものだけ']].map(([k, lb]) => `<button data-rp="${k}" aria-pressed="${(prefs.replayScope === 'mine' ? 'mine' : 'all') === k}">${lb}</button>`).join('')}</div>
     <label class="toggle"><input type="checkbox" id="ssToggle" ${prefs.season !== false ? 'checked' : ''}>季節の行事（高山祭・鵜飼など）を、月を終えたときに知らせる</label>
     <label class="toggle"><input type="checkbox" id="btToggle" ${prefs.battle !== false ? 'checked' : ''}>見込み${L.BATTLE_MIN}〜${L.BATTLE_MAX}％の住民投票を決戦で決める（外すと今までの計算で決まる）</label>
-    <div class="row"><button class="btn" id="guideBtn">ガイド（遊び方の説明）</button></div>
+    <div class="row"><button class="btn" id="guideBtn">ガイド（遊び方の説明）</button><button class="btn" id="recBtn">記録（${recordLine()}）</button></div>
     ${S.over ? `<div class="row"><button class="btn main" id="overBtn">${S.over.win && S.over.region ? '圏域制覇の結果（続けて遊ぶ）' : '結果を見る'}</button></div>` : ''}
     <div class="row"><button class="btn danger" id="resetBtn">最初からやり直す</button></div><div id="confirmBox"></div>
     <p class="sub" style="margin-top:14px">${buildTag()}</p>`);
   $('xBtn').onclick = closeOverlay;
   $('guideBtn').onclick = showGuide;
+  $('recBtn').onclick = () => showRecord(showMenu);
+  $('bgToggle').onchange = e => { prefs.bgm = e.target.checked; savePrefs(); if (window.Bgm) Bgm.set(prefs.bgm); sfxHint(); };
+  $('scToggle').onchange = e => { prefs.scenery = e.target.checked; savePrefs(); if (window.Fx) Fx.set(prefs.scenery); dressMonth(); paintMap(); };
   if ($('overBtn')) $('overBtn').onclick = showOver;
   $('sfToggle').onchange = e => { prefs.sound = e.target.checked; savePrefs(); if (window.Sfx) { Sfx.set(prefs.sound); sfx('up'); } sfxHint(); };
   $('knToggle').onchange = e => { prefs.kana = e.target.checked; savePrefs(); updateLabels(); renderSheet(); };
@@ -1347,6 +1443,13 @@ const GUIDE = [
     'ほかの陣営が協議中の市町村には<b>対抗提案</b>で割り込める。<b>条件を上乗せ</b>した段数が多いほど選ばれやすい',
     '自分の市町村が合併協議をかけられたら、<b>引き留め</b>で住民投票の賛成を下げられる（最大3段）',
     `<b>合流</b>：市町村を減らして${L.JOIN_TOWNS}つ以下になったライバルは、人口が${L.JOIN_RATIO}倍以上ある隣の陣営に合流を申し出ることがある。市町村・財源・人材がまとめて移る（ライバル同士でも起きる）`]],
+  ['圏域の絆', '圏域をまとめると、陣営ぜんたいが強くなる', [
+    ...L.REGIONS.map(r => `<b>${r}</b>（${L.regionCodes(r).length}市町村）：${L.BONDS[r].name}。${L.BONDS[r].text}`),
+    '圏域の市町村をすべて持っているあいだ効く。1つでも失うと消え、取り戻すとまた付く',
+    'ライバルが圏域をまとめると、ライバルに付く。切り崩しや首長選挙で1つ取れば消せる']],
+  ['ライバルの首長', '人柄で攻め方と守り方がちがう', [
+    ...Object.values(L.TEMPERS).map(t => `<b>${t.label}</b>：${t.note}`),
+    'だれがどの人柄かは、陣営の画面で見られる']],
   ['首長選挙', '4年ごと。候補を立てて市町村を取る', [
     '各市町村で4年ごとにある',
     'ほかの陣営の市町村は、投票日の3か月前から<b>候補を擁立</b>でき、当選すれば自陣営に移る。現職が少し有利',
@@ -1401,6 +1504,10 @@ const GUIDE = [
     '<b>子育て支援</b>は子育て世代、<b>高齢者支援</b>は高齢者の満足度を大きく上げる。高齢化の進んだ町では高齢者支援がよく効く',
     '人口が流れ出すかどうかは、子育て世代と働く世代の満足度で決まる。働く世代は産業力、高齢者は防災力が高いと落ち着いて保たれる',
     '毎年4月に町が年をとり、高齢者の割合が少し増える。子育て世代の満足度が高いと子どもの割合が保たれる。働く世代が多いほど税収が多い']],
+  ['評定と記録', '勝つと評定が付き、記録に残る', [
+    '勝ったときに、<b>速さ</b>・<b>暮らし</b>（平均満足度）・<b>人口</b>の3つでS〜Cの評定が付く。暮らしは、勝つ前に満足度を整えておくと上がる',
+    '<b>記録</b>（タイトルとメニュー）に、実績・助言を受けた偉人・勝った市町村が残る',
+    '<b>これまでの歩み</b>（陣営の画面）で、地図の移り変わりを早送りで見られる']],
   ['負けになるとき', '財源と満足度に気をつける', [
     '財源のマイナスが3か月続くと負け',
     '満足度が20を下回ると負け']],
@@ -1519,6 +1626,7 @@ function showTitle() {
     <p class="lead">あなたは岐阜県のある市町村の首長。交流と協定で信頼を集め、住民投票で合併を重ね、42市町村をひとつにまとめてください。</p>
     ${brokenSave && !canCont ? '<p class="note" style="color:var(--bad);margin:0 0 14px">前の保存データが壊れていて、読み込めませんでした。新しく始めると上書きされます（読めなかったデータは、このブラウザに控えとして残してあります）。</p>' : ''}
     ${canCont ? `<div class="row" style="margin:0 0 18px"><button class="btn main" id="contBtn">つづきから（${L.dateOf(saved.turn).label}・${saved.factions[0] ? NAMES[saved.factions[0].capital] : ''}・${saved.over ? saved.goal + '圏域を制覇済み' : saved.mode === 'region' ? saved.goal + '圏域制覇' : '県内統一'}）</button></div>` : ''}
+    <button class="recbtn" id="recBtn"><b>記録</b><span class="num">${recordLine()}</span></button>
     <div class="pick">${modeHtml()}<div><h4>首長になる市町村を選ぶ</h4><p class="sub" style="margin:0 0 10px">タップすると特産や最初の人材などの詳細が見られます。月収支は最初の月（4月）の収入から維持費と給与を引いた額で、季節や内政で変わります。</p><div class="segs" role="group" aria-label="市町村の並べ方">${tabs}</div></div>
     <div class="pick" id="pickList">${pickListHtml()}</div></div>
     <div class="h4" style="margin-top:22px">ガイド</div>${guideHtml()}
@@ -1535,6 +1643,7 @@ function showTitle() {
     for (const x of document.querySelectorAll('[data-by]')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
     $('pickList').innerHTML = pickListHtml(); bindPickList();
   };
+  $('recBtn').onclick = () => { lastPick = null; showRecord(showTitle); };
   if ($('contBtn')) $('contBtn').onclick = () => { S = saved; afterLoad(); if (S.over) showOver(); };
 }
 function startNew(code) {
@@ -1547,7 +1656,7 @@ function startNew(code) {
   if (fest) showSeason(fest, () => { closeOverlay(); hello(); }); else hello();
 }
 function afterLoad() {
-  L.ensureGen(S); L.ensureStaff(S); L.ensureAdv(S); L.ensureElect(S);
+  L.ensureGen(S); L.ensureStaff(S); L.ensureAdv(S); L.ensureElect(S); L.ensureBoss(S); L.ensureHist(S);
   sel = null; seenLog = S.log.length; closeOverlay(); render();
   // 本拠地のまわりに大きく寄せて始める。隣の市町村をそのままタップできる
   zoomRegion('自陣', true);
@@ -1564,7 +1673,14 @@ $('overlay').addEventListener('click', e => { if (e.target === $('overlay') && S
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('overlay').hidden && $('xBtn')) closeOverlay(); });
 
 function start() {
+  // 新しい版を出した直後は、ブラウザに古い index.html が残っていて、要る部品がそろわないことがある。一度だけ読み直す
+  if (!$('base') || !$('monthCard') || typeof showRecord !== 'function') {
+    let done = false; try { done = sessionStorage.getItem('gifu-reload') === '1'; sessionStorage.setItem('gifu-reload', '1'); } catch (e) { done = true; }
+    if (!done) { location.reload(); return; }
+  } else { try { sessionStorage.removeItem('gifu-reload'); } catch (e) { /* 残っても困らない */ } }
   buildMap();
+  if (window.Fx) Fx.init($('fx'));
+  document.documentElement.dataset.season = prefs.scenery === false ? '' : 'spring';
   vb = fitBox({ x: 0, y: 0, w: MAP.w, h: MAP.h }, 14); setVB();
   showTitle();
 }

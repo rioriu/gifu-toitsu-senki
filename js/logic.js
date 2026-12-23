@@ -137,6 +137,113 @@
   for (const lv in DIFFICULTY) for (const c of DIFFICULTY[lv]) DIFF_OF[c] = lv;
   function difficultyOf(code) { return DIFF_OF[code] || 'ふつう'; }
 
+  // ---------- ライバル陣営の首長と人柄 ----------
+  // 人柄は、考え方の数字を少しだけずらす（平均すると元の強さになるようにする）。首長の名前はすべて架空
+  // vote：合併協議を申し入れる見込みの下限、guard：境目の満足度を先に上げる確率、keep：引き留める確率、counter：割り込む確率、grow：いちばん大きな市町村の魅力を上げる確率
+  const TEMPERS = {
+    bold: { label: '拡大派', note: '合併に積極的で、協議への割り込みも多い。そのぶん自分の市町村の守りはうすい', vote: 50, guard: 0.4, keep: 0.7, counter: 0.65, grow: 0.15 },
+    grow: { label: '内政派', note: '産業と観光に力を入れ、魅力を伸ばしてくる。合併には慎重', vote: 54, guard: 0.5, keep: 0.8, counter: 0.4, grow: 0.35 },
+    social: { label: '外交派', note: '割り込みは控えめで、関係度の高い相手から順に合併を進める', vote: 52, guard: 0.5, keep: 0.8, counter: 0.35, grow: 0.2 },
+    solid: { label: '堅実派', note: '満足度の手当てと引き留めを欠かさず、切り崩しにくい', vote: 53, guard: 0.65, keep: 0.92, counter: 0.45, grow: 0.2 }
+  };
+  const BOSSES = {
+    '21201': ['長良 大河', 'bold'], '21202': ['水門 湊', 'grow'], '21204': ['虎渓 焔', 'grow'], '21203': ['位山 雪乃', 'solid'],
+    '21214': ['久々利 蘭', 'social'], '21205': ['小瀬 鋼', 'bold'], '21206': ['落合 宿音', 'social'],
+    '21213': ['鵜沼 翼', 'grow'], '21209': ['桑原 織江', 'solid'], '21212': ['妻木 陶子', 'solid'], '21211': ['古井 渡', 'bold'],
+    '21210': ['正家 城一', 'solid'], '21219': ['大和 踊子', 'social'], '21220': ['小坂川 滝', 'social'], '21208': ['釜戸 瑞', 'grow'], '21217': ['神岡 宙', 'bold']
+  };
+  const TEMPER_KEYS = Object.keys(TEMPERS);
+  function ensureBoss(st) {
+    for (const f of st.factions) {
+      if (!f.ai || f.boss) continue;
+      const b = BOSSES[f.capital] || [null, TEMPER_KEYS[hash(f.capital) % TEMPER_KEYS.length]];
+      f.boss = b[0]; f.temper = b[1];
+      if (!f.boss) f.boss = `${f.name.replace('陣営', '')}の首長`;
+    }
+  }
+  const temperOf = fac => TEMPERS[fac.temper] || TEMPERS.social;
+
+  // ---------- 圏域の絆 ----------
+  // ひとつの陣営が圏域の市町村をすべて持つと、その陣営ぜんたいに効く強みが付く。1つでも失うと消える。ライバルにも同じように付く
+  const BONDS = {
+    岐阜: { name: '県都の求心力', fx: 'vote', v: 3, text: '住民投票の賛成 +3' },
+    西濃: { name: '水の都の備え', fx: 'shield', v: 50, text: '災害で下がる満足度と財源が半分' },
+    中濃: { name: 'ものづくりの輪', fx: 'tax', v: 8, text: '税収 +8％' },
+    東濃: { name: '窯の里の技', fx: 'invite', v: 15, text: '企業誘致の成功率 +15％' },
+    飛騨: { name: '飛騨の誘い', fx: 'tour', v: 20, text: '観光収入 +20％' }
+  };
+  const REGION_LIST = {}; for (const r of REGIONS) REGION_LIST[r] = Object.keys(INFO).filter(c => INFO[c][0] === r);
+  // 圏域の市町村をすべて持つ陣営（いなければ -1）
+  function regionHolder(st, r) { const cs = REGION_LIST[r], f = st.m[cs[0]].owner; return f >= 0 && cs.every(c => st.m[c].owner === f) ? f : -1; }
+  function bondsOf(st, f) { return REGIONS.filter(r => regionHolder(st, r) === f); }
+  function bondBonus(st, f, fx) { let s = 0; for (const r of REGIONS) if (BONDS[r].fx === fx && regionHolder(st, r) === f) s += BONDS[r].v; return s; }
+  function tickBonds(st, res) {
+    const old = st.bonds || {}, now = {}, nm = f => f === 0 ? 'あなたの陣営' : st.factions[f].name;
+    for (const r of REGIONS) {
+      const f = regionHolder(st, r), was = old[r] === undefined ? -1 : old[r], b = BONDS[r];
+      now[r] = f;
+      if (f === was) continue;
+      if (f >= 0) {
+        addLog(st, `${nm(f)}が${r}圏域をひとつにまとめ、圏域の絆「${b.name}」を得ました（${b.text}）`, f === 0 ? 'good' : 'bad');
+        chron(st, `${f === 0 ? '' : nm(f) + 'が'}${r}圏域を制覇`, f === 0 ? 'good' : 'bad');
+        res.bonds.push({ r, f });
+        if (f > 0) res.news.push(`${nm(f)}が${r}圏域を制覇`);
+      } else if (was === 0) {
+        addLog(st, `${r}圏域の絆「${b.name}」が失われました。圏域の市町村をすべて取り戻すと、また付きます`, 'bad');
+        res.news.push(`${r}圏域の絆を失う`);
+      }
+    }
+    st.bonds = now;
+  }
+
+  // ---------- 歩みの記録 ----------
+  // 月ごとの持ち主（42文字）と陣営ごとの人口を残し、振り返りのグラフと地図の早送りに使う。大きな出来事は年表（chron）に残す
+  const CODES = Object.keys(INFO);
+  function recordHist(st) {
+    st.hist = st.hist || { from: st.turn, o: [], p: [] };
+    st.hist.o.push(CODES.map(c => st.m[c].owner < 0 ? '-' : st.m[c].owner).join(''));
+    st.hist.p.push(st.factions.map(f => Math.round(totalPop(st, f.id))));
+  }
+  function ensureHist(st) { if (!st.hist) recordHist(st); st.chron = st.chron || []; }
+  function chron(st, text, kind) { (st.chron = st.chron || []).push({ t: st.turn, text, kind: kind || 'info' }); }
+  // この月までの12か月のまとめ（毎年4月に見せる）
+  function yearReport(st) {
+    const h = st.hist, n = h ? h.o.length : 0;
+    if (n < 13) return null;
+    const a = h.o[n - 13], b = h.o[n - 1], pa = h.p[n - 13], pb = h.p[n - 1];
+    const got = CODES.filter((c, i) => a[i] !== '0' && b[i] === '0'), lost = CODES.filter((c, i) => a[i] === '0' && b[i] !== '0');
+    const rows = st.factions.filter(f => f.alive || pa[f.id] > 0).map(f => ({ f: f.id, pop: pb[f.id], towns: owned(st, f.id).length, was: [...a].filter(k => k === String(f.id)).length })).sort((x, y) => y.pop - x.pop);
+    return { year: dateOf(st.turn - 1).reiwa - (dateOf(st.turn - 1).month < 4 ? 1 : 0), got, lost, rows, pop: [pa[0], pb[0]], sat: Math.round(avgSat(st, 0)) };
+  }
+
+  // 終わったときの評定。速さ（ボットで測った長さの目安との比）・暮らし（平均満足度）・人口（始めと比べた県の人口）を3点満点で付ける
+  // PAR：始めた市町村ごとの、ボットが勝つまでの月数の中央値 [圏域制覇, 県内統一]（`node tools/balance.js 20 --labels` で測った値）
+  const PAR = {
+    '21201': [13, 63], '21202': [40, 84], '21203': [9, 88], '21204': [20, 152], '21205': [76, 79], '21206': [19, 132], '21207': [67, 79],
+    '21208': [18, 126], '21209': [24, 75], '21210': [23, 154], '21211': [83, 103], '21212': [16, 117], '21213': [17, 63], '21214': [61, 96],
+    '21215': [32, 99], '21216': [28, 79], '21217': [15, 149], '21218': [23, 83], '21219': [53, 69], '21220': [18, 93], '21221': [54, 110],
+    '21302': [30, 89], '21303': [32, 100], '21341': [79, 150], '21361': [67, 109], '21362': [112, 117], '21381': [118, 168], '21382': [83, 134],
+    '21383': [93, 116], '21401': [137, 155], '21403': [135, 176], '21404': [127, 122], '21421': [58, 104], '21501': [158, 127], '21502': [137, 152],
+    '21503': [159, 195], '21504': [181, 193], '21505': [181, 186], '21506': [188, 204], '21507': [199, 201], '21521': [182, 156], '21604': [12, 142]
+  };
+  function evaluate(st) {
+    if (!st.over || !st.over.win) return null;
+    const region = st.over.region, par = PAR[st.start || st.factions[0].capital][region ? 0 : 1];
+    const pace = st.turn / par, sat = avgSat(st, 0);
+    const cs = region ? REGION_LIST[region] : CODES;
+    const keep = cs.reduce((s, c) => s + st.m[c].pop, 0) / cs.reduce((s, c) => s + INFO[c][1], 0) * 100;
+    const pt = (v, a, b, c) => v >= a ? 3 : v >= b ? 2 : v >= c ? 1 : 0;
+    // 圏域制覇は期間が短く、満足度と人口が動ききらないので、目安を低くする
+    const items = [
+      { label: '速さ', pt: pt(-pace, -1, -1.35, -2), note: `${st.turn}か月（目安 ${par}か月）` },
+      { label: '暮らし', pt: region ? pt(sat, 62, 56, 50) : pt(sat, 80, 72, 62), note: `平均満足度 ${Math.round(sat)}` },
+      { label: '人口', pt: region ? pt(keep, 100, 99.5, 98.5) : pt(keep, 107, 102, 97), note: `始めの ${keep.toFixed(1)}％` }
+    ];
+    const sum = items.reduce((s, x) => s + x.pt, 0), rank = sum >= 8 ? 'S' : sum >= 6 ? 'A' : sum >= 4 ? 'B' : 'C';
+    const title = { S: '百年に一人の名首長', A: '誰もが認める名首長', B: '頼れる首長', C: '粘りづよい首長' }[rank];
+    return { items, rank, title, sum };
+  }
+
   // 遊び方：県内統一（42市町村）か、圏域制覇（スタート地点の圏域だけ）
   const MODES = {
     unify: { label: '県内統一', note: '県内42市町村をすべて自陣営にすると勝ち。1〜3時間（やさしい町は約1時間）' },
@@ -224,6 +331,8 @@
       for (const c in st.m) r[c] = 22 + (INFO[c][0] === capRegion ? 14 : 0) + (hash(c + f.id) % 12);
       return r;
     });
+    st.start = startCode;
+    ensureBoss(st);
     ensureStaff(st);
     ensureAdv(st);
     ensureElect(st);
@@ -231,6 +340,8 @@
     st.aiAp = st.factions.map(f => apMax(st, f.id));
     const goal = st.mode === 'region' ? `${st.goal}圏域${regionCodes(st.goal).length}市町村の制覇` : '県内42市町村の統一';
     addLog(st, `${dateOf(0).label}、${names[startCode]}の首長に就任。目標は${goal}。`, 'info');
+    ensureHist(st);
+    chron(st, `${names[startCode]}の首長に就任`, 'info');
     return st;
   }
 
@@ -874,9 +985,9 @@
       if (x.owner === f) { base += taxOf(x); tour += x.tour * 0.05 * seasonX(c, month); firm += firmInc(x) + projInc(st, c); }
       else if (x.owner === -1 && x.pact.includes(f)) pact += incomeOf(st, c, month) * 0.15;
     }
-    base *= (1 + roleVal(st, f, 'deputy') / 500) * (1 + advBonus(st, f, 'tax') / 100);
+    base *= (1 + roleVal(st, f, 'deputy') / 500) * (1 + advBonus(st, f, 'tax') / 100) * (1 + bondBonus(st, f, 'tax') / 100);
     base += grantOf(st, f);
-    tour *= (1 + roleVal(st, f, 'tourism') / 250) * (1 + advBonus(st, f, 'tourInc') / 100);
+    tour *= (1 + roleVal(st, f, 'tourism') / 250) * (1 + advBonus(st, f, 'tourInc') / 100) * (1 + bondBonus(st, f, 'tour') / 100);
     return Math.round(base + tour + pact + firm + advBonus(st, f, 'cash'));
   }
 
@@ -937,7 +1048,7 @@
         if (p.pop) x.pop *= 1 + p.pop;
       }
       addLog(st, `大型事業「${p.name}」が完成。${p.region}圏域の${nm}の市町村で${projFx(p)}、${names[p.code]}の収入が毎月+${p.inc}億円`, s.f === 0 ? 'good' : 'rival');
-      if (s.f === 0) res.news.push(`${p.name}が完成`);
+      if (s.f === 0) { res.news.push(`${p.name}が完成`); chron(st, `${p.name}が完成`, 'good'); }
       res.steps.push({ kind: 'event', code: p.code, text: `${p.name}が完成（${nm}）`, tone: s.f === 0 ? 'good' : 'bad' });
     }
   }
@@ -988,6 +1099,7 @@
     const share = popShare(st, 0), rivals = st.factions.filter(x => x.ai && x.alive);
     if (!st.siege && share >= SIEGE_ON && rivals.length >= 2) {
       st.siege = true;
+      chron(st, 'ライバルが包囲網を結成', 'bad');
       addLog(st, `あなたの陣営が県の人口の${Math.round(share * 100)}％を持ったため、${rivals.map(x => x.name).join('・')}が包囲網を結成しました。ライバル同士の争いをやめ、あなたの陣営を集中して狙ってきます`, 'bad');
       res.news.push('ライバルが包囲網を結成');
       res.siege = true;
@@ -1080,7 +1192,7 @@
 
   // 企業誘致の成功率。不調でも企業とのつながりが残り、次は成功しやすくなる（重ねて2回分まで）
   const INVITE_FAIL_IND = 4, INVITE_LEAD = 0.2, INVITE_LEAD_MAX = 0.4;
-  function inviteChance(st, code) { const x = st.m[code]; return Math.min(0.95, 0.55 + x.ind / 400 + (x.inviteLead || 0)); }
+  function inviteChance(st, code) { const x = st.m[code]; return Math.min(0.95, 0.55 + x.ind / 400 + (x.inviteLead || 0) + (x.owner >= 0 ? bondBonus(st, x.owner, 'invite') / 100 : 0)); }
 
   // 予算規模：お金を多く使うほど効果が大きい（ただし割高）
   const SCALES = [
@@ -1319,7 +1431,7 @@
     let ap = apMax(st, f) + (st.siege ? 1 : 0);
     // 包囲網のあいだは、ライバル同士では争わない（狙うのは、あなたの陣営と独立の市町村）
     const foe = c => !st.siege || st.m[c].owner <= 0;
-    const fac = st.factions[f];
+    const fac = st.factions[f], T = temperOf(fac);
     const out = [];
     const aiScale = () => fac.money > 600 ? 3 : fac.money > 220 ? 2 : 1;
     const tryDo = (cmd, code) => {
@@ -1373,7 +1485,7 @@
       const border = near.filter(c => !st.m[c].talk && foe(c));
       if (st.siege) border.sort((a, b) => (st.m[b].owner === 0) - (st.m[a].owner === 0));
       // 合併協議の準備ができていて、お金だけ足りないときは貯める
-      const saving = border.some(c => { const r = canDo(st, adj, f, 'talk', c, 99); return !r.ok && r.reason.startsWith('財源') && voteExpect(st, f, c) >= AI_VOTE; });
+      const saving = border.some(c => { const r = canDo(st, adj, f, 'talk', c, 99); return !r.ok && r.reason.startsWith('財源') && voteExpect(st, f, c) >= AI_VOTE + T.vote - 52; });
       let done = false;
       // 災害の予報が出ていれば、ときどき備える（予報の範囲で防災力の低い、人口の多い市町村から）
       if (!saving && st.fc && fac.money > 30 && rnd(st) < 0.5) {
@@ -1381,7 +1493,7 @@
         if (t && tryDo('dis', t)) continue;
       }
       // ときどき、いちばん大きな市町村の魅力を上げる
-      if (!saving && fac.money > 40 && rnd(st) < 0.2) {
+      if (!saving && fac.money > 40 && rnd(st) < T.grow) {
         const big = owned(st, f).sort((a, b) => st.m[b].pop - st.m[a].pop).find(c => !usedThisMonth(st, f, c, 'ind') || !usedThisMonth(st, f, c, 'tour'));
         if (big && tryDo(st.m[big].ind <= st.m[big].tour + 15 ? 'ind' : 'tour', big)) continue;
       }
@@ -1389,7 +1501,7 @@
         // 自分の市町村が狙われていれば引き留め
         for (const c of owned(st, f)) {
           const t = st.m[c].talk;
-          if (t && !inTalk(t, f) && (t.keep || 0) < KEEP_MAX && fac.money > cmdCost(st, 'keep', c, undefined, f) * 2 && rnd(st) < KEEP_AI && tryDo('keep', c)) { done = true; break; }
+          if (t && !inTalk(t, f) && (t.keep || 0) < KEEP_MAX && fac.money > cmdCost(st, 'keep', c, undefined, f) * 2 && rnd(st) < KEEP_AI + T.keep - 0.8 && tryDo('keep', c)) { done = true; break; }
         }
         if (done) continue;
         // 切り崩されそうな境目の市町村は、先に満足度を上げる（本拠地を優先）
@@ -1397,7 +1509,7 @@
         const weak = own.filter(c => { const rs = rivalSat(c); return rs && !(c === fac.capital && own.length > 3) && (st.m[c].sat < 47 || rs - st.m[c].sat >= 5); })
           .sort((a, b) => (b === fac.capital) - (a === fac.capital) || st.m[a].sat - st.m[b].sat);
         const weak1 = weak.find(c => bestCare(st, f, c));
-        if (weak1 && rnd(st) < AI_GUARD && tryDo(bestCare(st, f, weak1), weak1)) continue;
+        if (weak1 && rnd(st) < AI_GUARD + T.guard - 0.5 && tryDo(bestCare(st, f, weak1), weak1)) continue;
         // 独立の動きがあれば、満足度を上げて収める
         const rebel = own.find(c => st.m[c].indep && bestCare(st, f, c));
         if (rebel && rnd(st) < 0.8 && tryDo(bestCare(st, f, rebel), rebel)) continue;
@@ -1409,9 +1521,9 @@
             if (t.bids[f] <= t.bids[other] && fac.money > cmdCost(st, 'raise', c, undefined, f) * 2 && rnd(st) < 0.75 && tryDo('raise', c)) { done = true; break; }
           }
         }
-        if (!done) for (const c of near) { const t = st.m[c].talk; if (t && t.rival === undefined && t.f !== f && (!st.siege || t.f === 0) && rnd(st) < 0.5 && tryDo('counter', c)) { done = true; break; } }
+        if (!done) for (const c of near) { const t = st.m[c].talk; if (t && t.rival === undefined && t.f !== f && (!st.siege || t.f === 0) && rnd(st) < T.counter && tryDo('counter', c)) { done = true; break; } }
         // 合併協議は、賛成の見込みが立つ相手にだけ申し入れる
-        if (!done) for (const c of border) { if (voteExpect(st, f, c) >= AI_VOTE && tryDo('talk', c)) { done = true; break; } }
+        if (!done) for (const c of border) { if (voteExpect(st, f, c) >= AI_VOTE + T.vote - 52 && tryDo('talk', c)) { done = true; break; } }
         if (!done) for (const c of near) { if (st.m[c].owner === -1 && tryDo('pact', c)) { done = true; break; } }
         if (!done && fac.money > 12) {
           // 自陣営の協議で見込みが低ければ、まずそこと交流する
@@ -1443,7 +1555,7 @@
   // 住民投票の賛成率の見込み（乱数の分を除く）
   function voteExpect(st, f, code, bonus) {
     const x = st.m[code];
-    let yes = 50 + (avgSat(st, f) - x.sat) * 0.4 + (st.rel[f][code] - 70) * 0.6 + (bonus || 0) + roleVal(st, f, 'nego') / 12 + appealVote(st, f, code) + advVote(st, f, code);
+    let yes = 50 + (avgSat(st, f) - x.sat) * 0.4 + (st.rel[f][code] - 70) * 0.6 + (bonus || 0) + roleVal(st, f, 'nego') / 12 + appealVote(st, f, code) + advVote(st, f, code) + bondBonus(st, f, 'vote');
     if (x.pop > totalPop(st, f) * 0.7) yes -= 15;
     if (x.owner !== -1) yes -= 8;
     return yes;
@@ -1486,12 +1598,16 @@
 
   // 月を終える
   function endTurn(st, adj, names) {
-    const res = { votes: [], news: [], steps: [], lures: [], joins: [], elects: [] };
+    const res = { votes: [], news: [], steps: [], lures: [], joins: [], elects: [], bonds: [], met: [], fallen: [] };
     if (st.over) return res;
     ensureGen(st);
     ensureStaff(st);
     ensureAdv(st);
     ensureElect(st);
+    ensureBoss(st);
+    ensureHist(st);
+    const alive0 = st.factions.filter(x => x.alive).map(x => x.id), owner0 = {};
+    for (const c in st.m) owner0[c] = st.m[c].owner;
     // 圏域の方針で、自陣営の内政を自動で行う
     runPolicies(st, names);
     // ライバルの行動
@@ -1616,16 +1732,36 @@
       const n = goalOf(st).codes.length;
       st.over = { win: true, region: st.goal, text: `${d.label}、${st.goal}圏域${n}市町村の制覇を達成しました（${st.turn}か月）。` };
     }
+    // 圏域の絆と、歩みの記録
+    tickBonds(st, res);
+    res.adj = adj;
+    recordStep(st, names, res, alive0, owner0);
     // 圏域制覇の知らせ
     st.regionsDone = st.regionsDone || [];
     for (const r of REGIONS) {
       if (st.regionsDone.includes(r)) continue;
       const cs = Object.keys(st.m).filter(c => INFO[c][0] === r);
-      if (cs.every(c => st.m[c].owner === 0)) { st.regionsDone.push(r); addLog(st, `${r}圏域をすべて自陣営にしました`, 'good'); res.news.push(`${r}圏域を制覇`); }
+      if (cs.every(c => st.m[c].owner === 0)) { st.regionsDone.push(r); res.news.push(`${r}圏域を制覇`); }
     }
     st.used = {};
     st.ap = apMax(st, 0);
     return res;
+  }
+
+  // 年表に残す動き（加わった・失った市町村、消えた陣営）と、はじめて領地が接したライバル
+  function recordStep(st, names, res, alive0, owner0) {
+    const got = CODES.filter(c => owner0[c] !== 0 && st.m[c].owner === 0), lost = CODES.filter(c => owner0[c] === 0 && st.m[c].owner !== 0);
+    if (got.length) chron(st, `${got.map(c => names[c]).join('・')}が加わる`, 'good');
+    if (lost.length) chron(st, `${lost.map(c => names[c]).join('・')}を失う`, 'bad');
+    for (const id of alive0) if (id > 0 && !st.factions[id].alive) { chron(st, `${st.factions[id].name}が消える`, 'info'); res.fallen.push(id); }
+    st.met = st.met || [];
+    for (const f of st.factions) {
+      if (!f.ai || !f.alive || st.met.includes(f.id)) continue;
+      if (owned(st, 0).some(c => res.adj[c].some(n => st.m[n].owner === f.id))) { st.met.push(f.id); res.met.push(f.id); }
+    }
+    delete res.adj;
+    recordHist(st);
+    if (dateOf(st.turn).month === 4) res.year = yearReport(st);
   }
 
   // 独立の動き：満足度が INDEP_SAT を下回ると始まり、CALM_SAT 以上に戻れば収まる。期限が来たら独立を問う住民投票
@@ -1722,8 +1858,9 @@
     for (const c of hits) {
       const x = st.m[c];
       if (rnd(st) * 100 > x.dis) {
-        addSat(x, -DIS_SAT);
-        if (x.owner >= 0) st.factions[x.owner].money -= Math.round(2 + x.pop * 0.02);
+        const cut = x.owner >= 0 ? 1 - bondBonus(st, x.owner, 'shield') / 100 : 1;
+        addSat(x, -DIS_SAT * cut);
+        if (x.owner >= 0) st.factions[x.owner].money -= Math.round((2 + x.pop * 0.02) * cut);
         x.hurt = st.turn; x.hurtKind = kind;
         lost.push(c);
         res.steps.push({ kind: 'event', code: c, text: `${kind}で${names[c]}に被害`, tone: 'bad' });
@@ -1744,6 +1881,7 @@
   const api = { AGE, GENS, ageOf, youngSat, lowGen, ensureGen, GEN_FX, GEN_MAIN, genGains, satGain, bestCare, policyCmd, KID_KEEP, AGE_UP, seasonTags, FLOW_SAT, INDEP_SAT, CALM_SAT, INDEP_MONTHS, outflow, DISASTERS, DIS_SAT, AID_REL, AID_SAT, AID_MONTHS, disArea, disLabel, aidable, INVITE_FAIL_IND, INVITE_LEAD, inviteChance, ELECT_TERM, ELECT_WINDOW, RALLY_STEP, RALLY_MAX, ensureElect, electLeft, electExpect, electMine, raceDue, BATTLE_MIN, BATTLE_MAX, battleExpect, battlesDue, setBattle, JOIN_TOWNS, JOIN_RATIO, JOIN_SAT, AI_GUARD, voteExpect, AI_IDLE, FIRMS, LURE_MONTHS, LURE_PT, LURE_MAX, firmInc, sitePoint, lureSite, lureBid, lureScore, lureParts, lureRows, ADVISORS, ADV_BY_ID, ADV_MONTHS, ADV_COOL, ADV_SLOT2, ensureAdv, advCond, advMeasure, advOf, advFx, advBonus, advMax, advUsed, advHolder, canInviteAdv, inviteAdv, advise, advVote, regionLength, talksMax, APPEAL_TALKS, appeal, appealOf, appealRel, appealVote, INFO, REGIONS, MODES, regionCodes, goalOf, continueToUnify, CMDS, dateOf, difficultyOf, newGame, owned, apMax, totalPop, avgSat, incomeOf,
     factionIncome, grantOf, tagInfo, upkeep, cmdCost, cmdEffect, SCALES, SCALABLE, gradeOf, GRADE_PAY, faceOf, SCOUT, canScout, scout, ROLES, ABIL, ensureStaff, staffOf, staffMax, abil, roleVal, hireCandidates, hireCost, canHire, hire, dismiss, assignRole, autoAssign, staffUpkeep, aiStaff, inTalk, BID_MAX, KEEP_MAX, KEEP_STEP, canDo, doCmd, endTurn, adjacentTo, talksOf, seasonX, clamp,
     ONCE, SOFT, gainOf, usedThisMonth, AP_CAP, PROJECTS, PROJ_TOWNS, projAt, projState, projOf, projNeed, projFx, POLICIES, POLICY_TOWNS, POLICY_RESERVE, POLICY_MIN, policyReady, policyTowns, setPolicy,
-    SIEGE_ON, SIEGE_OFF, SIEGE_REL, popShare, choiceView, applyChoice };
+    SIEGE_ON, SIEGE_OFF, SIEGE_REL, popShare, choiceView, applyChoice,
+    TEMPERS, ensureBoss, temperOf, BONDS, regionHolder, bondsOf, bondBonus, CODES, ensureHist, yearReport, evaluate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GameLogic = api;
 })(typeof window !== 'undefined' ? window : globalThis);
